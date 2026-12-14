@@ -6,10 +6,14 @@ import time
 from dataclasses import dataclass
 
 MAX_PLAYERS = 8
+MAX_PLAYERS_PER_IP = 4
 FINISH_DISTANCE = 2500.0
 HAZARD_INTERVAL = 300.0
 TICK_SECONDS = 0.05
 PLAYER_TIMEOUT = 15.0
+MIN_PACKET_INTERVAL = 0.05
+PACKET_BURST = 400.0
+PACKETS_PER_SECOND = 200.0
 SOLO_WAIT_SECONDS = 12.0
 COUNTDOWN_SECONDS = 3.0
 REMATCH_DELAY = 10.0
@@ -39,6 +43,8 @@ class RaceServer(asyncio.DatagramProtocol):
         self.started = False
         self.winner_id = -1
         self.finished_at = None
+        self.packet_tokens = PACKET_BURST
+        self.packet_token_time = time.monotonic()
 
     def connection_made(self, transport):
         self.transport = transport
@@ -53,11 +59,26 @@ class RaceServer(asyncio.DatagramProtocol):
             return
 
         now = time.monotonic()
+        elapsed = max(0.0, now - self.packet_token_time)
+        self.packet_tokens = min(
+            PACKET_BURST, self.packet_tokens + elapsed * PACKETS_PER_SECOND
+        )
+        self.packet_token_time = now
+        if self.packet_tokens < 1.0:
+            return
+        self.packet_tokens -= 1.0
+
         player = self.players.get(address)
         if message == "HELLO":
             if player is None:
-                if len(self.players) >= MAX_PLAYERS:
-                    self.transport.sendto(b"ERROR|FULL", address)
+                ip_players = sum(
+                    current.address[0] == address[0]
+                    for current in self.players.values()
+                )
+                if (
+                    len(self.players) >= MAX_PLAYERS
+                    or ip_players >= MAX_PLAYERS_PER_IP
+                ):
                     return
                 player = Player(self.next_id, address, last_seen=now)
                 self.next_id += 1
@@ -65,15 +86,15 @@ class RaceServer(asyncio.DatagramProtocol):
                 if self.waiting_since is None:
                     self.waiting_since = now
                 print(f"Racer {player.player_id} joined from {address[0]}")
+            elif now - player.last_packet < MIN_PACKET_INTERVAL:
+                return
             player.last_seen = now
             player.last_packet = now
             self.transport.sendto(f"WELCOME|{player.player_id}".encode("ascii"), address)
             return
 
-        if player is None or now - player.last_packet < 0.015:
+        if player is None or now - player.last_packet < MIN_PACKET_INTERVAL:
             return
-        player.last_packet = now
-        player.last_seen = now
 
         parts = message.split()
         if len(parts) != 3 or parts[0] != "INPUT":
@@ -85,6 +106,8 @@ class RaceServer(asyncio.DatagramProtocol):
             return
         if lane not in (0, 1, 2) or throttle not in (-1, 0, 1):
             return
+        player.last_packet = now
+        player.last_seen = now
         player.lane = lane
         player.throttle = throttle
 

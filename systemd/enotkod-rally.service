@@ -1,0 +1,22 @@
+[Unit]
+Description=EnotKOD Rally UDP game server
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Desktop/esp32/EnotRally-Server
+ExecStart=/usr/bin/python3 %h/Desktop/esp32/EnotRally-Server/server.py --host 0.0.0.0 --port 27015
+Environment=PYTHONDONTWRITEBYTECODE=1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=default.target
